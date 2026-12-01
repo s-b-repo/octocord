@@ -1,15 +1,18 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
-use log::{error, warn, info};
+use log::{error, info, warn};
+#[cfg(feature = "screenshots")]
 use screenshots::Screen;
+#[cfg(feature = "screenshots")]
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+#[cfg(feature = "screenshots")]
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::config::VideoQuality;
 use crate::runtime::runtime_handle;
@@ -52,11 +55,17 @@ pub struct VideoEncoder {
 impl VideoEncoder {
     pub fn new(options: RecorderOptions) -> Result<Self> {
         if !options.include_audio && !options.include_video && !options.include_webcam {
-            return Err(anyhow!("At least one of audio, video, or webcam capture must be enabled"));
+            return Err(anyhow!(
+                "At least one of audio, video, or webcam capture must be enabled"
+            ));
         }
 
-        fs::create_dir_all(&options.output_directory)
-            .with_context(|| format!("Failed to create output directory: {}", options.output_directory.display()))?;
+        fs::create_dir_all(&options.output_directory).with_context(|| {
+            format!(
+                "Failed to create output directory: {}",
+                options.output_directory.display()
+            )
+        })?;
 
         Ok(Self {
             options,
@@ -75,23 +84,15 @@ impl VideoEncoder {
         ensure_ffmpeg_available(&self.options.ffmpeg_path)?;
 
         info!("Recorder options: {:?}", self.options);
-        let (mut child, outputs) = build_ffmpeg(&self.options).with_context(|| "Failed to start ffmpeg with computed inputs/outputs")?;
+        let (mut child, outputs) = build_ffmpeg(&self.options)
+            .with_context(|| "Failed to start ffmpeg with computed inputs/outputs")?;
 
         info!(
             "ffmpeg started. Outputs: {:?}",
             (
-                outputs
-                    .combined
-                    .as_ref()
-                    .map(|p| p.display().to_string()),
-                outputs
-                    .video_only
-                    .as_ref()
-                    .map(|p| p.display().to_string()),
-                outputs
-                    .audio_only
-                    .as_ref()
-                    .map(|p| p.display().to_string())
+                outputs.combined.as_ref().map(|p| p.display().to_string()),
+                outputs.video_only.as_ref().map(|p| p.display().to_string()),
+                outputs.audio_only.as_ref().map(|p| p.display().to_string())
             )
         );
 
@@ -145,8 +146,12 @@ impl VideoEncoder {
         }
 
         // Detach log tasks to avoid blocking UI on stop
-        if let Some(h) = self.stdout_task.take() { h.abort(); }
-        if let Some(h) = self.stderr_task.take() { h.abort(); }
+        if let Some(h) = self.stdout_task.take() {
+            h.abort();
+        }
+        if let Some(h) = self.stderr_task.take() {
+            h.abort();
+        }
 
         Ok(())
     }
@@ -155,7 +160,9 @@ impl VideoEncoder {
         if let Some(child) = self.process.as_mut() {
             if let Some(stdin) = child.stdin.as_mut() {
                 if stdin.write_all(b"p\n").is_err() {
-                    warn!("Pause toggle ignored: ffmpeg stdin not writable (process likely exited)");
+                    warn!(
+                        "Pause toggle ignored: ffmpeg stdin not writable (process likely exited)"
+                    );
                     return Ok(());
                 }
                 let _ = stdin.flush();
@@ -170,10 +177,14 @@ static PULSE_SUPPORTED: OnceCell<bool> = OnceCell::new();
 pub fn ffmpeg_supports_pipewire(ffmpeg_path: &str) -> bool {
     *PIPEWIRE_SUPPORTED.get_or_init(|| {
         let res = Command::new(ffmpeg_path)
-            .arg("-v").arg("error")
-            .arg("-f").arg("pipewire")
-            .arg("-list_devices").arg("true")
-            .arg("-i").arg("dummy")
+            .arg("-v")
+            .arg("error")
+            .arg("-f")
+            .arg("pipewire")
+            .arg("-list_devices")
+            .arg("true")
+            .arg("-i")
+            .arg("dummy")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -187,10 +198,14 @@ pub fn ffmpeg_supports_pipewire(ffmpeg_path: &str) -> bool {
 pub fn ffmpeg_supports_pulse(ffmpeg_path: &str) -> bool {
     *PULSE_SUPPORTED.get_or_init(|| {
         let res = Command::new(ffmpeg_path)
-            .arg("-v").arg("error")
-            .arg("-f").arg("pulse")
-            .arg("-sources").arg("true")
-            .arg("-i").arg("dummy")
+            .arg("-v")
+            .arg("error")
+            .arg("-f")
+            .arg("pulse")
+            .arg("-sources")
+            .arg("true")
+            .arg("-i")
+            .arg("dummy")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -223,10 +238,14 @@ fn ensure_ffmpeg_available(path: &str) -> Result<()> {
 
 fn ffmpeg_v4l2_accessible(ffmpeg_path: &str, device_path: &str) -> bool {
     Command::new(ffmpeg_path)
-        .arg("-v").arg("error")
-        .arg("-f").arg("v4l2")
-        .arg("-list_formats").arg("all")
-        .arg("-i").arg(device_path)
+        .arg("-v")
+        .arg("error")
+        .arg("-f")
+        .arg("v4l2")
+        .arg("-list_formats")
+        .arg("all")
+        .arg("-i")
+        .arg(device_path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -241,7 +260,8 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
         .arg("-loglevel")
         .arg("warning")
         .arg("-stats")
-        .arg("-threads").arg("0")
+        .arg("-threads")
+        .arg("0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -264,23 +284,34 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
 
         if wayland && prefer_pipewire && !have_display {
             // Experimental PipeWire screen capture (requires xdg-desktop-portal + ffmpeg pipewire)
-            cmd.arg("-thread_queue_size").arg("2048")
-                .arg("-f").arg("pipewire")
-                .arg("-i").arg("0");
+            cmd.arg("-thread_queue_size")
+                .arg("2048")
+                .arg("-f")
+                .arg("pipewire")
+                .arg("-i")
+                .arg("0");
             info!("Video input: pipewire (Wayland)");
             video_map = Some("0:v".to_string());
             needs_even_scale = true;
         } else {
             let screen_input = determine_screen_input(options.selected_screen)?;
             let video_size_str = screen_input.video_size.clone();
-            cmd.arg("-thread_queue_size").arg("2048")
-                .arg("-f").arg("x11grab")
-                .arg("-framerate").arg(options.frame_rate.to_string())
-                .arg("-probesize").arg("50M")
-                .arg("-fflags").arg("+nobuffer")
-                .arg("-use_wallclock_as_timestamps").arg("1")
-                .arg("-video_size").arg(video_size_str.clone())
-                .arg("-i").arg(screen_input.display_input);
+            cmd.arg("-thread_queue_size")
+                .arg("2048")
+                .arg("-f")
+                .arg("x11grab")
+                .arg("-framerate")
+                .arg(options.frame_rate.to_string())
+                .arg("-probesize")
+                .arg("50M")
+                .arg("-fflags")
+                .arg("+nobuffer")
+                .arg("-use_wallclock_as_timestamps")
+                .arg("1")
+                .arg("-video_size")
+                .arg(video_size_str.clone())
+                .arg("-i")
+                .arg(screen_input.display_input);
             info!("Video input: x11grab {}", video_size_str);
             video_map = Some("0:v".to_string());
             needs_even_scale = true;
@@ -290,24 +321,42 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
     if options.include_audio {
         // Choose ffmpeg audio backend
         // Default to pulse when available (common with PipeWire), else ALSA.
-        let ff_backend = std::env::var("OCTOCORD_AUDIO_BACKEND").ok().unwrap_or_else(|| {
-            if ffmpeg_supports_pulse(&options.ffmpeg_path) { "pulse".to_string() } else { "alsa".to_string() }
-        });
-        let ff_format = if ff_backend.eq_ignore_ascii_case("pulse") { "pulse" } else { "alsa" };
+        let ff_backend = std::env::var("OCTOCORD_AUDIO_BACKEND")
+            .ok()
+            .unwrap_or_else(|| {
+                if ffmpeg_supports_pulse(&options.ffmpeg_path) {
+                    "pulse".to_string()
+                } else {
+                    "alsa".to_string()
+                }
+            });
+        let ff_format = if ff_backend.eq_ignore_ascii_case("pulse") {
+            "pulse"
+        } else {
+            "alsa"
+        };
         // Use provided device when compatible, else logical default to avoid busy ALSA hw nodes
         let ff_device = match (ff_format, options.audio_device.clone()) {
             ("pulse", Some(dev)) if dev != "default" => dev,
             _ => "default".to_string(),
         };
 
-        cmd.arg("-thread_queue_size").arg("2048")
-            .arg("-f").arg(ff_format)
-            .arg("-ac").arg("2")
-            .arg("-ar").arg(options.audio_sample_rate.to_string())
-            .arg("-i").arg(ff_device);
+        cmd.arg("-thread_queue_size")
+            .arg("2048")
+            .arg("-f")
+            .arg(ff_format)
+            .arg("-ac")
+            .arg("2")
+            .arg("-ar")
+            .arg(options.audio_sample_rate.to_string())
+            .arg("-i")
+            .arg(ff_device);
         let audio_index = if options.include_video { 1 } else { 0 };
         audio_map = Some(format!("{}:a", audio_index));
-        info!("Audio input: {}:{} @ {} Hz", ff_format, "default", options.audio_sample_rate);
+        info!(
+            "Audio input: {}:{} @ {} Hz",
+            ff_format, "default", options.audio_sample_rate
+        );
     }
 
     // Optionally include webcam only if a valid v4l2 path is resolved
@@ -317,26 +366,35 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
             .clone()
             .unwrap_or_else(|| "/dev/video0".to_string());
 
-        let resolved = if requested.starts_with("/dev/video") && std::path::Path::new(&requested).exists() {
-            Some(requested)
-        } else {
-            // Try to discover a usable v4l2 device
-            (0..10)
-                .map(|i| format!("/dev/video{}", i))
-                .find(|p| std::path::Path::new(p).exists())
-        };
+        let resolved =
+            if requested.starts_with("/dev/video") && std::path::Path::new(&requested).exists() {
+                Some(requested)
+            } else {
+                // Try to discover a usable v4l2 device
+                (0..10)
+                    .map(|i| format!("/dev/video{}", i))
+                    .find(|p| std::path::Path::new(p).exists())
+            };
 
         let resolved = resolved.and_then(|s| {
-            if ffmpeg_v4l2_accessible(&options.ffmpeg_path, &s) { Some(s) } else { None }
+            if ffmpeg_v4l2_accessible(&options.ffmpeg_path, &s) {
+                Some(s)
+            } else {
+                None
+            }
         });
 
         if effective_include_webcam {
             match resolved {
                 Some(webcam_source) => {
-                    cmd.arg("-thread_queue_size").arg("512")
-                        .arg("-f").arg("v4l2")
-                        .arg("-framerate").arg("30")
-                        .arg("-i").arg(webcam_source);
+                    cmd.arg("-thread_queue_size")
+                        .arg("512")
+                        .arg("-f")
+                        .arg("v4l2")
+                        .arg("-framerate")
+                        .arg("30")
+                        .arg("-i")
+                        .arg(webcam_source);
                 }
                 None => {
                     effective_include_webcam = false;
@@ -380,7 +438,9 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
         if video_map.is_none() {
             // If no video streams available, downgrade to audio-only if audio is enabled
             if !options.include_audio {
-                return Err(anyhow!("Video/Webcam output requested but no video stream was configured"));
+                return Err(anyhow!(
+                    "Video/Webcam output requested but no video stream was configured"
+                ));
             }
         }
     }
@@ -388,16 +448,23 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
     if options.include_audio {
         let volume_scale = 10f32.powf(options.audio_gain_db / 20.0);
         if (volume_scale - 1.0).abs() > f32::EPSILON {
-            cmd.arg("-filter:a").arg(format!("volume={:.3}", volume_scale));
+            cmd.arg("-filter:a")
+                .arg(format!("volume={:.3}", volume_scale));
         }
     }
 
     cmd.arg("-shortest");
-    
-    // Compute outputs based on effective stream availability
-    let outputs = prepare_output_paths_effective(options, effective_include_video || effective_include_webcam)?;
 
-    if options.separate_outputs && options.include_audio && (effective_include_video || effective_include_webcam) {
+    // Compute outputs based on effective stream availability
+    let outputs = prepare_output_paths_effective(
+        options,
+        effective_include_video || effective_include_webcam,
+    )?;
+
+    if options.separate_outputs
+        && options.include_audio
+        && (effective_include_video || effective_include_webcam)
+    {
         let video_stream = video_map
             .clone()
             .ok_or_else(|| anyhow!("Video output requested but no video stream available"))?;
@@ -406,12 +473,18 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
             .as_ref()
             .ok_or_else(|| anyhow!("Expected video-only output path"))?;
 
-        cmd.arg("-map").arg(video_stream)
-            .arg("-c:v").arg("libx264")
-            .arg("-preset").arg(preset_for_quality(options.video_quality))
-            .arg("-crf").arg(crf_for_quality(options.video_quality).to_string())
-            .arg("-pix_fmt").arg("yuv420p")
-            .arg("-b:v").arg(format!("{}k", options.video_bitrate_kbps))
+        cmd.arg("-map")
+            .arg(video_stream)
+            .arg("-c:v")
+            .arg("libx264")
+            .arg("-preset")
+            .arg(preset_for_quality(options.video_quality))
+            .arg("-crf")
+            .arg(crf_for_quality(options.video_quality).to_string())
+            .arg("-pix_fmt")
+            .arg("yuv420p")
+            .arg("-b:v")
+            .arg(format!("{}k", options.video_bitrate_kbps))
             .arg(video_output);
 
         let audio_stream = audio_map
@@ -423,9 +496,12 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
             .ok_or_else(|| anyhow!("Expected audio-only output path"))?;
 
         // Standalone audio file uses FLAC codec to match .flac container
-        cmd.arg("-map").arg(audio_stream)
-            .arg("-c:a").arg("flac")
-            .arg("-ar").arg(options.audio_sample_rate.to_string())
+        cmd.arg("-map")
+            .arg(audio_stream)
+            .arg("-c:a")
+            .arg("flac")
+            .arg("-ar")
+            .arg(options.audio_sample_rate.to_string())
             .arg(audio_output);
     } else {
         let combined_output = outputs
@@ -434,26 +510,39 @@ fn build_ffmpeg(options: &RecorderOptions) -> Result<(Child, RecordingOutputs)> 
             .ok_or_else(|| anyhow!("Expected combined output path"))?;
 
         if let Some(video_stream) = video_map.clone() {
-            cmd.arg("-map").arg(video_stream)
-                .arg("-c:v").arg("libx264")
-                .arg("-preset").arg(preset_for_quality(options.video_quality))
-                .arg("-crf").arg(crf_for_quality(options.video_quality).to_string())
-                .arg("-pix_fmt").arg("yuv420p")
-                .arg("-b:v").arg(format!("{}k", options.video_bitrate_kbps));
+            cmd.arg("-map")
+                .arg(video_stream)
+                .arg("-c:v")
+                .arg("libx264")
+                .arg("-preset")
+                .arg(preset_for_quality(options.video_quality))
+                .arg("-crf")
+                .arg(crf_for_quality(options.video_quality).to_string())
+                .arg("-pix_fmt")
+                .arg("yuv420p")
+                .arg("-b:v")
+                .arg(format!("{}k", options.video_bitrate_kbps));
         }
 
         if let Some(audio_stream) = audio_map {
             // If combined has no video (audio-only flac), use FLAC codec. Otherwise AAC for MKV with video
             let use_flac = video_map.is_none();
             if use_flac {
-                cmd.arg("-map").arg(audio_stream)
-                    .arg("-c:a").arg("flac")
-                    .arg("-ar").arg(options.audio_sample_rate.to_string());
+                cmd.arg("-map")
+                    .arg(audio_stream)
+                    .arg("-c:a")
+                    .arg("flac")
+                    .arg("-ar")
+                    .arg(options.audio_sample_rate.to_string());
             } else {
-                cmd.arg("-map").arg(audio_stream)
-                    .arg("-c:a").arg("aac")
-                    .arg("-b:a").arg(format!("{}k", options.audio_bitrate_kbps))
-                    .arg("-ar").arg(options.audio_sample_rate.to_string());
+                cmd.arg("-map")
+                    .arg(audio_stream)
+                    .arg("-c:a")
+                    .arg("aac")
+                    .arg("-b:a")
+                    .arg(format!("{}k", options.audio_bitrate_kbps))
+                    .arg("-ar")
+                    .arg(options.audio_sample_rate.to_string());
             }
         }
 
@@ -469,10 +558,13 @@ struct ScreenCaptureInput {
     video_size: String,
 }
 
+#[cfg(feature = "screenshots")]
 fn determine_screen_input(screen_index: Option<usize>) -> Result<ScreenCaptureInput> {
     let display = env::var("DISPLAY").unwrap_or_else(|_| ":0.0".to_string());
     let screens = catch_unwind(AssertUnwindSafe(Screen::all))
-        .map_err(|_| anyhow!("Screen capture backend crashed (missing Wayland screencopy support?)"))?
+        .map_err(|_| {
+            anyhow!("Screen capture backend crashed (missing Wayland screencopy support?)")
+        })?
         .context("Failed to enumerate screens")?;
 
     let screen = if let Some(index) = screen_index {
@@ -495,7 +587,20 @@ fn determine_screen_input(screen_index: Option<usize>) -> Result<ScreenCaptureIn
     })
 }
 
-fn prepare_output_paths_effective(options: &RecorderOptions, any_video: bool) -> Result<RecordingOutputs> {
+#[cfg(not(feature = "screenshots"))]
+fn determine_screen_input(_screen_index: Option<usize>) -> Result<ScreenCaptureInput> {
+    // No screen-capture crate: fall back to the ffmpeg default geometry, which
+    // is what a headless run gets anyway.
+    Ok(ScreenCaptureInput {
+        display_input: ":0.0+0,0".to_string(),
+        video_size: "1920x1080".to_string(),
+    })
+}
+
+fn prepare_output_paths_effective(
+    options: &RecorderOptions,
+    any_video: bool,
+) -> Result<RecordingOutputs> {
     let timestamp = Local::now().format("%Y%m%d_%H%M%S");
     let base_name = format!("recording_{}", timestamp);
 
@@ -503,11 +608,19 @@ fn prepare_output_paths_effective(options: &RecorderOptions, any_video: bool) ->
         None
     } else {
         let ext = if any_video { "mkv" } else { "flac" };
-        Some(options.output_directory.join(format!("{}.{}", base_name, ext)))
+        Some(
+            options
+                .output_directory
+                .join(format!("{}.{}", base_name, ext)),
+        )
     };
 
     let video_only = if options.separate_outputs && any_video && options.include_audio {
-        Some(options.output_directory.join(format!("{}.video.mkv", base_name)))
+        Some(
+            options
+                .output_directory
+                .join(format!("{}.video.mkv", base_name)),
+        )
     } else if !options.include_audio && any_video {
         Some(options.output_directory.join(format!("{}.mkv", base_name)))
     } else {
@@ -516,7 +629,11 @@ fn prepare_output_paths_effective(options: &RecorderOptions, any_video: bool) ->
 
     let audio_only = if options.include_audio {
         if options.separate_outputs && any_video {
-            Some(options.output_directory.join(format!("{}.audio.flac", base_name)))
+            Some(
+                options
+                    .output_directory
+                    .join(format!("{}.audio.flac", base_name)),
+            )
         } else if !any_video {
             Some(options.output_directory.join(format!("{}.flac", base_name)))
         } else {

@@ -9,7 +9,11 @@ egui = "0.33.0"
 eframe = "0.33.0"
 
 # Screen Capture
-screenshots = "0.8"
+# Optional: screenshots 0.8.10 no longer compiles against the current
+# wayland-client/wayland-backend API ("the trait bound `!: ReadAll` is not
+# satisfied"), so it is off by default until this moves to XCap. src/screen.rs
+# and src/video.rs both carry a fallback for when it is absent.
+screenshots = { version = "0.8", optional = true }
 
 # Audio Recording
 cpal = "0.15"
@@ -17,7 +21,11 @@ rodio = "0.19"
 hound = "3.5"
 
 # Video Encoding
-ffmpeg-next = { version = "8.0.0", features = ["codec", "format", "filter", "software-resampling", "software-scaling"] }
+# ffmpeg-next was declared here but no code path imports it: the app shells out
+# to the ffmpeg binary (crate::video::ffmpeg_supports_pipewire) instead. The
+# crate also needs a newer FFmpeg than any runner ships, an unrelated AV_CODEC_ID
+# gap - so it is dropped rather than pinned.
+# ffmpeg-next = { version = "8.0.0", features = ["codec", "format", "filter", "software-resampling", "software-scaling"] }
 itertools = "0.14.0"
 # Webcam Support
 nokhwa = { version = "0.10.9", features = ["input-native", "output-threaded"], optional = true }
@@ -60,6 +68,9 @@ parking_lot = "0.12"
 num-traits = "0.2.19"
 
 [features]
-default = ["webcam", "screenshots"]
+default = ["webcam"]
 webcam = ["nokhwa"]
-screenshots = []
+# The screen-capture dependency is off by default because the crate that
+# provides it no longer compiles against the current wayland API; turn it on
+# once the replacement (XCap) is in.
+screenshots = ["dep:screenshots"]

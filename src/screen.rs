@@ -1,12 +1,18 @@
 use anyhow::Result;
-use image::{DynamicImage, ImageBuffer};
-use log::{info, error};
+use crossbeam::channel::{bounded, Receiver, Sender};
+use image::DynamicImage;
+#[cfg(feature = "screenshots")]
+use image::ImageBuffer;
+use log::{error, info};
+#[cfg(feature = "screenshots")]
 use screenshots::Screen;
+#[cfg(feature = "screenshots")]
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
-use crossbeam::channel::{Sender, Receiver, bounded};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Duration;
+#[cfg(feature = "screenshots")]
+use std::time::Instant;
 
 pub struct ScreenCapture {
     screen_index: usize,
@@ -39,62 +45,78 @@ impl ScreenCapture {
 
         *is_capturing.lock().unwrap() = true;
 
-        self.capture_thread = Some(thread::spawn(move || {
-            let _ = catch_unwind(AssertUnwindSafe(|| {
-                info!("Screen capture thread started for screen {}", screen_index);
+        #[cfg(feature = "screenshots")]
+        {
+            self.capture_thread = Some(thread::spawn(move || {
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    info!("Screen capture thread started for screen {}", screen_index);
 
-                let screens = match Screen::all() {
-                    Ok(screens) => screens,
-                    Err(e) => {
-                        error!("Failed to get screens: {}", e);
+                    let screens = match Screen::all() {
+                        Ok(screens) => screens,
+                        Err(e) => {
+                            error!("Failed to get screens: {}", e);
+                            return;
+                        }
+                    };
+
+                    if screen_index >= screens.len() {
+                        error!("Invalid screen index: {}", screen_index);
                         return;
                     }
-                };
 
-                if screen_index >= screens.len() {
-                    error!("Invalid screen index: {}", screen_index);
-                    return;
-                }
+                    let screen = &screens[screen_index];
+                    let mut last_capture = Instant::now();
 
-                let screen = &screens[screen_index];
-                let mut last_capture = Instant::now();
+                    while *is_capturing.lock().unwrap() {
+                        let now = Instant::now();
 
-                while *is_capturing.lock().unwrap() {
-                    let now = Instant::now();
-
-                    if now.duration_since(last_capture) >= capture_rate {
-                        match screen.capture() {
-                            Ok(image) => {
-                                let (width, height) = image.dimensions();
-                                let raw_pixels = image.as_raw();
-                                if let Some(rgba_image) = ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
-                                    width,
-                                    height,
-                                    raw_pixels.to_vec(),
-                                ) {
-                                let dynamic_image = DynamicImage::ImageRgba8(rgba_image);
-                                if let Err(e) = sender.try_send(dynamic_image) {
-                                    log::debug!("Dropping screen frame ({}): channel full", e);
-                                    // Drop frame if channel is full
+                        if now.duration_since(last_capture) >= capture_rate {
+                            match screen.capture() {
+                                Ok(image) => {
+                                    let (width, height) = image.dimensions();
+                                    let raw_pixels = image.as_raw();
+                                    if let Some(rgba_image) =
+                                        ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
+                                            width,
+                                            height,
+                                            raw_pixels.to_vec(),
+                                        )
+                                    {
+                                        let dynamic_image = DynamicImage::ImageRgba8(rgba_image);
+                                        if let Err(e) = sender.try_send(dynamic_image) {
+                                            log::debug!(
+                                                "Dropping screen frame ({}): channel full",
+                                                e
+                                            );
+                                            // Drop frame if channel is full
+                                        }
+                                    } else {
+                                        error!("Failed to create image buffer");
                                     }
-                                } else {
-                                    error!("Failed to create image buffer");
+                                }
+                                Err(e) => {
+                                    error!("Failed to capture screen: {}", e);
+                                    thread::sleep(Duration::from_millis(100));
                                 }
                             }
-                            Err(e) => {
-                                error!("Failed to capture screen: {}", e);
-                                thread::sleep(Duration::from_millis(100));
-                            }
+                            last_capture = now;
                         }
-                        last_capture = now;
+
+                        thread::sleep(Duration::from_millis(1));
                     }
 
-                    thread::sleep(Duration::from_millis(1));
-                }
-
-                info!("Screen capture thread stopped");
+                    info!("Screen capture thread stopped");
+                }));
             }));
-        }));
+        }
+
+        #[cfg(not(feature = "screenshots"))]
+        {
+            // No screen-capture crate: no frame source. The flag is left false so
+            // stop() and the caller see a capture that never started.
+            let _ = (&sender, screen_index, capture_rate);
+            error!("screen capture is unavailable: built without the screenshots feature");
+        }
 
         Ok(())
     }
