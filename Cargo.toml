@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 # GUI Framework
 egui = "0.38.0"
-eframe = "0.33.0"
+eframe = "0.38.0"
 
 # Screen Capture (preview thumbnails + display enumeration)
 screenshots = "0.8"
