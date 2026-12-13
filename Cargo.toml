@@ -29,7 +29,7 @@ nokhwa = { version = "0.10.9", features = ["input-native", "output-threaded"], o
 
 # Wayland desktop capture: xdg-desktop-portal ScreenCast handshake + PipeWire stream
 dbus = { version = "0.9", features = ["vendored"] }
-pipewire = "0.8"
+pipewire = "0.10"
 
 # Image Processing
 image = "0.25.8"
