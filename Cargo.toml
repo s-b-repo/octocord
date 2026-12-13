@@ -1,6 +1,6 @@
 [package]
 name = "discord-recorder"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "Screen, audio and webcam recorder with a Discord-inspired UI"
 license = "MIT"
