@@ -22,7 +22,7 @@ eframe = "0.38.0"
 screenshots = "0.8"
 
 # Audio device enumeration + level metering
-cpal = "0.15"
+cpal = "0.18"
 
 # Webcam preview (recording itself goes through ffmpeg's v4l2 input)
 nokhwa = { version = "0.10.9", features = ["input-native", "output-threaded"], optional = true }
